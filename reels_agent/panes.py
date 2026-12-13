@@ -1,17 +1,20 @@
-"""Open/close the side pane next to Claude. Supports herdr and tmux. Standard library only,
+"""Open/close the side pane next to Claude: a tmux or herdr pane, or a macOS Terminal window. Standard library only,
 so the Claude Code hooks run with plain python3 and never wait on a dependency install."""
 import json
 import os
 import re
 import shlex
+import signal
 import subprocess
+import sys
+import time
 from pathlib import Path
 
 CACHE = Path(os.environ.get("XDG_CACHE_HOME", Path.home() / ".cache")) / "reels-agent"
 STATE = CACHE / "panes"
 DISABLED = CACHE / "disabled"
 ROOT = Path(__file__).resolve().parent.parent
-LAUNCHER = ROOT / "bin" / "reels-agent"
+LAUNCHER = ROOT / "scripts" / "reels-agent"
 PANE_SHARE = 40  # % of Claude's pane the reels take
 
 
@@ -80,8 +83,70 @@ class Tmux:
         _run(["tmux", "kill-pane", "-t", pane])
 
 
-# tmux first: if both are set, Claude is in tmux running inside a herdr pane (innermost wins)
-BACKENDS = {b.name: b for b in (Tmux, Herdr)}
+def _applescript_str(s):
+    return '"' + s.replace("\\", "\\\\").replace('"', '\\"') + '"'
+
+
+class MacWindow:
+    """Fallback for macOS when Claude isn't in a multiplexer (plain terminal, desktop app,
+    IDE extension): open the reels in a small Terminal.app window instead of a pane."""
+    name = "window"
+
+    @staticmethod
+    def detect():
+        if sys.platform != "darwin" or os.environ.get("REELS_AGENT_WINDOW") == "0":
+            return False
+        if os.environ.get("CLAUDE_CODE_ENTRYPOINT", "").startswith("sdk"):
+            return False  # scripted `claude -p` / SDK runs: nobody is watching
+        return os.environ.get("CLAUDE_CODE_SESSION_ATTENDED") != "0"
+
+    def caller(self):
+        return os.environ.get("CLAUDE_CODE_SESSION_ID") or os.environ.get("CLAUDE_PID") or str(os.getppid())
+
+    def _pidfile(self, wid):
+        return STATE / "pids" / f"{wid}.pid"
+
+    def _osa(self, script):
+        r = _run(["osascript", "-e", script])
+        return r.stdout.strip() if r and r.returncode == 0 else None
+
+    def open(self, cmd):
+        (STATE / "pids").mkdir(parents=True, exist_ok=True)
+        tmp = STATE / "pids" / f"pending-{os.getpid()}"
+        shell = f"printf '\\033]0;🤖 side-agent\\007'; echo $$ > {shlex.quote(str(tmp))}; exec {cmd}"
+        wid = self._osa(f'''
+            tell application "Terminal"
+                set t to do script {_applescript_str(shell)}
+                set number of columns of t to 52
+                set number of rows of t to 46
+                set w to first window whose tabs contains t
+                return id of w
+            end tell''')
+        if not wid:
+            return None
+        for _ in range(20):  # wait for the shell to write its pid
+            if tmp.exists():
+                tmp.rename(self._pidfile(wid))
+                break
+            time.sleep(0.05)
+        return wid
+
+    def alive(self, wid):
+        return self._osa(f'tell application "Terminal" to return exists window id {int(wid)}') == "true"
+
+    def close(self, wid):
+        pf = self._pidfile(wid)
+        try:
+            os.kill(int(pf.read_text().strip()), signal.SIGTERM)  # stop the player so Terminal won't ask
+            time.sleep(0.3)
+        except (OSError, ValueError):
+            pass
+        pf.unlink(missing_ok=True)
+        self._osa(f'tell application "Terminal" to close (every window whose id is {int(wid)}) saving no')
+
+
+# Innermost wins: tmux inside a herdr pane beats herdr; a separate window is the last resort.
+BACKENDS = {b.name: b for b in (Tmux, Herdr, MacWindow)}
 
 
 def backend():
@@ -134,6 +199,8 @@ def set_enabled(on):
         return
     DISABLED.touch()
     for sf in STATE.glob("*") if STATE.exists() else []:
+        if not sf.is_file():
+            continue
         kind, _, _ = sf.name.partition("-")
         pane = sf.read_text().strip()
         sf.unlink(missing_ok=True)

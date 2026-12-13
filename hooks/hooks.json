@@ -3,15 +3,15 @@
   "hooks": {
     "UserPromptSubmit": [
       { "hooks": [ { "type": "command", "timeout": 10,
-        "command": "bash \"${CLAUDE_PLUGIN_ROOT}/bin/reels-agent\" hook-start" } ] }
+        "command": "bash \"${CLAUDE_PLUGIN_ROOT}/scripts/reels-agent\" hook-start" } ] }
     ],
     "Stop": [
       { "hooks": [ { "type": "command", "timeout": 10,
-        "command": "bash \"${CLAUDE_PLUGIN_ROOT}/bin/reels-agent\" hook-stop" } ] }
+        "command": "bash \"${CLAUDE_PLUGIN_ROOT}/scripts/reels-agent\" hook-stop" } ] }
     ],
     "SessionEnd": [
       { "hooks": [ { "type": "command", "timeout": 10,
-        "command": "bash \"${CLAUDE_PLUGIN_ROOT}/bin/reels-agent\" hook-stop" } ] }
+        "command": "bash \"${CLAUDE_PLUGIN_ROOT}/scripts/reels-agent\" hook-stop" } ] }
     ]
   }
 }

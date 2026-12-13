@@ -13,7 +13,9 @@ You press Enter. Claude starts working. A side agent opens a pane next to it in 
 └──────────────────────────────┴────────────────┘
 ```
 
-Videos are YouTube Shorts from random hashtags, muted, each watched for 3–11 s before auto-swiping (with a 30% chance of a like).
+Videos are YouTube Shorts (480p) from random hashtags, muted, each watched for 3–11 s before auto-swiping (with a 30% chance of a like). They play inside a phone frame with a reel progress bar and a Reels-style caption.
+
+Each character cell draws a 2×2 block of pixels using Unicode quadrant characters, with sharpened scaling and synchronized output, so frames don't tear. Use `--mode half` for smoother colour with softer edges.
 
 ## Setup
 
@@ -40,7 +42,7 @@ The hooks do nothing outside herdr.
 ## Commands
 
 ```bash
-.venv/bin/python -m reels_agent play           # doomscroll in the current terminal
+.venv/bin/python -m reels_agent play           # doomscroll in the current terminal (--mode quad|half)
 .venv/bin/python -m reels_agent off            # stop opening the pane (touch grass mode)
 .venv/bin/python -m reels_agent on             # resume brainrot
 ```

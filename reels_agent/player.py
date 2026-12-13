@@ -1,28 +1,46 @@
-"""Plays clips in the terminal as truecolor half-block pixel art and auto-swipes."""
+"""Plays clips in the terminal as truecolor pixel art inside a phone frame, and auto-swipes.
+
+Rendering modes:
+  quad  each cell is a 2x2 pixel block drawn with Unicode quadrant characters (sharper)
+  half  each cell is 1x2 pixels drawn with ▀ (smoother colour, softer edges)
+"""
 import os
 import random
 import signal
 import subprocess
 import sys
 import time
+import unicodedata
 
 import numpy as np
 
 from .feed import Feed
 
-FPS = 15
-HEADER, FOOTER = 2, 3
+FPS = 20
+TOP = 1      # header rows above the phone
+BOTTOM = 5   # blank row + 4 caption rows below the phone
 
-# fixed-width cell: ESC[38;2;RRR;GGG;BBB;48;2;RRR;GGG;BBBm▀  (zero-padded so numpy can fill digits)
+# Fixed-width cell: ESC[38;2;RRR;GGG;BBB;48;2;RRR;GGG;BBBm + 3-byte glyph (zero-padded so numpy can fill digits)
 CELL = np.frombuffer(b"\x1b[38;2;000;000;000;48;2;000;000;000m\xe2\x96\x80", dtype=np.uint8)
 FG = [(7, 0), (11, 1), (15, 2)]
 BG = [(24, 0), (28, 1), (32, 2)]
+GLYPH = 36
 
-PINK, DIM, WHITE, RESET = "\x1b[38;2;255;92;147m", "\x1b[38;2;139;148;158m", "\x1b[38;2;230;237;243m", "\x1b[0m"
+# quadrant glyph for mask bits TL=1 TR=2 BL=4 BR=8 (0 is mapped to a full block)
+QUADS = "█▘▝▀▖▌▞▛▗▚▐▜▄▙▟█"
+QUAD_BYTES = np.array([list(c.encode()) for c in QUADS], dtype=np.uint8)
+
+PINK = "\x1b[38;2;255;92;147m"
+WHITE = "\x1b[38;2;240;242;245m"
+DIM = "\x1b[38;2;125;133;144m"
+BEZEL = "\x1b[38;2;70;76;86m"
+TRACK = "\x1b[38;2;55;60;68m"
+BOLD, RESET = "\x1b[1m", "\x1b[0m"
+SYNC_ON, SYNC_OFF = "\x1b[?2026h", "\x1b[?2026l"
 
 QUIPS = [
     "claude is working. you are not.",
-    "this is called 'parallel processing'",
+    "this is called parallel processing",
     "letting the agent cook 🍳",
     "productivity: outsourced",
     "touching grass: deprecated",
@@ -37,19 +55,67 @@ def _out(s):
     sys.stdout.flush()
 
 
-def render(img, top_row, left_col):
-    """img: (2*rows, cols, 3) uint8 -> one ANSI string."""
-    rows, cols = img.shape[0] // 2, img.shape[1]
+def _width(s):
+    return sum(2 if unicodedata.east_asian_width(c) in "WF" else 0 if unicodedata.combining(c) else 1 for c in s)
+
+
+def _fit(s, n):
+    """Truncate to n display columns with an ellipsis."""
+    if _width(s) <= n:
+        return s
+    out, w = "", 0
+    for c in s:
+        cw = _width(c)
+        if w + cw > n - 1:
+            break
+        out, w = out + c, w + cw
+    return out + "…"
+
+
+def _digits(buf, pos, v):
+    buf[..., pos] = 48 + v // 100
+    buf[..., pos + 1] = 48 + (v // 10) % 10
+    buf[..., pos + 2] = 48 + v % 10
+
+
+def _cells_half(img):
     up, lo = img[0::2], img[1::2]
-    buf = np.tile(CELL, (rows, cols, 1))
-    for src, offs in ((up, FG), (lo, BG)):
-        for pos, ch in offs:
-            v = src[:, :, ch]
-            buf[:, :, pos] = 48 + v // 100
-            buf[:, :, pos + 1] = 48 + (v // 10) % 10
-            buf[:, :, pos + 2] = 48 + v % 10
-    lines = [f"\x1b[{top_row + r};{left_col}H".encode() + buf[r].tobytes() + b"\x1b[0m" for r in range(rows)]
-    return b"".join(lines).decode()
+    buf = np.tile(CELL, up.shape[:2] + (1,))
+    for pos, ch in FG:
+        _digits(buf, pos, up[..., ch])
+    for pos, ch in BG:
+        _digits(buf, pos, lo[..., ch])
+    return buf
+
+
+def _cells_quad(img):
+    h, w = img.shape[0] // 2, img.shape[1] // 2
+    px = img.reshape(h, 2, w, 2, 3).transpose(0, 2, 1, 3, 4).reshape(h, w, 4, 3).astype(np.float32)
+    lum = px @ np.array([0.299, 0.587, 0.114], np.float32)          # (h, w, 4)
+    on = lum > lum.mean(axis=2, keepdims=True)                        # foreground pixels
+    n_on = on.sum(axis=2, keepdims=True)
+    flat = n_on[..., 0] == 0
+    on3 = on[..., None]
+    fg = (px * on3).sum(axis=2) / np.maximum(n_on, 1)
+    bg = (px * ~on3).sum(axis=2) / np.maximum(4 - n_on, 1)
+    fg[flat] = px[flat].mean(axis=1)
+    bg[flat] = fg[flat]
+    mask = (on * np.array([1, 2, 4, 8])).sum(axis=2)
+    fg, bg = fg.round().astype(np.uint16), bg.round().astype(np.uint16)
+    buf = np.tile(CELL, (h, w, 1))
+    for pos, ch in FG:
+        _digits(buf, pos, fg[..., ch])
+    for pos, ch in BG:
+        _digits(buf, pos, bg[..., ch])
+    buf[..., GLYPH:GLYPH + 3] = QUAD_BYTES[mask]
+    return buf
+
+
+def render(img, top_row, left_col, mode="quad"):
+    """img: pixels for the video area -> one ANSI string placed at (top_row, left_col)."""
+    buf = _cells_quad(img) if mode == "quad" else _cells_half(img.astype(np.uint16))
+    rows = [f"\x1b[{top_row + r};{left_col}H".encode() + buf[r].tobytes() + b"\x1b[0m" for r in range(buf.shape[0])]
+    return b"".join(rows).decode()
 
 
 def _fmt_k(n):
@@ -57,92 +123,127 @@ def _fmt_k(n):
 
 
 class Player:
-    def __init__(self, min_watch=3.0, max_watch=11.0):
-        self.min_watch, self.max_watch = min_watch, max_watch
+    def __init__(self, min_watch=3.0, max_watch=11.0, mode="quad"):
+        self.min_watch, self.max_watch, self.mode = min_watch, max_watch, mode
         self.feed = Feed()
         self.count = 0
         self.last = None
         self.started = time.time()
 
-    # geometry -------------------------------------------------------------
     def geometry(self):
+        """Fit a 9:16 screen (cells are ~1:2) inside the pane, leaving room for bezel and captions."""
         cols, rows = os.get_terminal_size()
-        vid_rows = max(rows - HEADER - FOOTER, 4)
-        h = vid_rows * 2
-        w = min(cols, int(h * 9 / 16 + 0.5) or 1)  # portrait, ~square pixels with half-blocks
-        w -= w % 2
-        left = (cols - w) // 2 + 1
-        return cols, rows, w, h, left
+        avail_c, avail_r = max(cols - 2, 4), max(rows - TOP - BOTTOM - 2, 4)
+        vr = avail_r
+        vc = round(vr * 2 * 9 / 16)
+        if vc > avail_c:
+            vc = avail_c
+            vr = max(round(vc * 16 / 9 / 2), 2)
+        pad = max((rows - (TOP + 1 + vr + 1 + BOTTOM)) // 2, 0)   # centre the whole block vertically
+        left = (cols - vc) // 2 + 1        # first video column (bezel is at left-1)
+        top = pad + TOP + 2                # first video row (bezel is at top-1)
+        self.head_row = pad + 1
+        self.cap_row = top + vr + 2        # one blank row under the bezel
+        return cols, rows, vc, vr, left, top
+
+    def pixels(self, vc, vr):
+        return (vc * 2, vr * 2) if self.mode == "quad" else (vc, vr * 2)
 
     # chrome ---------------------------------------------------------------
-    def header(self, cols, title, channel):
+    def draw_frame(self, cols, vc, vr, left, top):
         mins = int((time.time() - self.started) // 60)
-        line1 = f" 🤖 side-agent · reel #{self.count} · {mins}m doomscrolled"
-        line2 = f" @{channel or 'unknown'} · {title}"
-        _out(f"\x1b[1;1H\x1b[2K{PINK}{line1[:cols]}{RESET}\x1b[2;1H\x1b[2K{DIM}{line2[:cols-1]}{RESET}")
+        head = f"🤖 side-agent  ·  reel {self.count}  ·  {mins}m"
+        hx = max((cols - _width(head)) // 2 + 1, 1)
+        s = [f"\x1b[2J\x1b[{self.head_row};{hx}H{PINK}{BOLD}{_fit(head, cols)}{RESET}"]
+        notch = "━━━━"
+        side = (vc - len(notch)) // 2
+        s.append(f"\x1b[{top-1};{left-1}H{BEZEL}╭{'─' * side}{notch}{'─' * (vc - side - len(notch))}╮")
+        for r in range(vr):
+            s.append(f"\x1b[{top + r};{left-1}H│\x1b[{top + r};{left + vc}H│")
+        s.append(RESET)
+        _out("".join(s))
+        self.progress(0, vc, vr, left, top, force=True)
 
-    def footer(self, cols, rows, liked, likes, quip):
-        heart = f"{PINK}♥{RESET}" if liked else "♡"
-        l1 = f" {heart} {_fmt_k(likes)}   💬 {_fmt_k(likes // 37)}   ↗ share"
-        _out(f"\x1b[{rows-2};1H\x1b[2K{WHITE}{l1}{RESET}"
-             f"\x1b[{rows-1};1H\x1b[2K{DIM} {quip[:cols-2]}{RESET}"
-             f"\x1b[{rows};1H\x1b[2K{DIM} ctrl+c to touch grass{RESET}")
+    def progress(self, frac, vc, vr, left, top, force=False):
+        filled = min(int(frac * vc + 0.5), vc)
+        if not force and filled == getattr(self, "_filled", -1):
+            return
+        self._filled = filled
+        _out(f"\x1b[{top + vr};{left-1}H{BEZEL}╰{PINK}{'━' * filled}{TRACK}{'━' * (vc - filled)}{BEZEL}╯{RESET}")
+
+    def caption(self, cols, rows, title, channel, liked, likes, quip):
+        w = cols - 2
+        heart = f"{PINK}♥{RESET}{WHITE}" if liked else "♡"
+        lines = [
+            f"{WHITE}{BOLD}@{_fit(channel or 'unknown', w - 1)}{RESET}",
+            f"{WHITE}{_fit(title or '', w)}{RESET}",
+            f"{WHITE}{heart} {_fmt_k(likes)}   💬 {_fmt_k(likes // 37)}   ↗{RESET}",
+            f"{DIM}{_fit(quip, w)}{RESET}",
+        ]
+        first = self.cap_row
+        _out("".join(f"\x1b[{first + i};1H\x1b[2K {ln}" for i, ln in enumerate(lines)))
 
     def waiting(self):
         cols, rows, *_ = self.geometry()
         dots = "." * (int(time.time() * 3) % 4)
-        msg = f"{self.feed.status}{dots}"
+        msg = f"{self.feed.status.rstrip('…')}{dots}"
         _out(f"\x1b[{rows // 2};1H\x1b[2K\x1b[{max((cols - len(msg)) // 2, 1)}G{DIM}{msg}{RESET}")
 
     # playback -------------------------------------------------------------
-    def frames(self, path, w, h):
-        cmd = ["ffmpeg", "-v", "quiet", "-stream_loop", "-1", "-i", str(path), "-an", "-vf",
-               f"fps={FPS},scale={w}:{h}:force_original_aspect_ratio=decrease,"
-               f"pad={w}:{h}:(ow-iw)/2:(oh-ih)/2", "-f", "rawvideo", "-pix_fmt", "rgb24", "-"]
+    def frames(self, path, pw, ph):
+        # fit into a square-pixel box, then squash to the cell grid's pixel aspect
+        box_w, box_h = (pw, ph * 2) if self.mode == "quad" else (pw, ph)
+        vf = (f"fps={FPS},scale={box_w}:{box_h}:force_original_aspect_ratio=decrease:flags=lanczos,"
+              f"pad={box_w}:{box_h}:(ow-iw)/2:(oh-ih)/2,scale={pw}:{ph}:flags=area,"
+              f"unsharp=3:3:0.8,eq=saturation=1.15:contrast=1.04")
+        cmd = ["ffmpeg", "-v", "quiet", "-stream_loop", "-1", "-i", str(path), "-an", "-vf", vf,
+               "-f", "rawvideo", "-pix_fmt", "rgb24", "-"]
         proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
-        size = w * h * 3
+        size = pw * ph * 3
         try:
             while True:
                 data = proc.stdout.read(size)
                 if len(data) < size:
                     return
-                yield np.frombuffer(data, np.uint8).reshape(h, w, 3)
+                yield np.frombuffer(data, np.uint8).reshape(ph, pw, 3)
         finally:
             proc.kill()
             proc.wait()
 
     def swipe(self, old, new, top, left):
         h = old.shape[0]
-        for k in range(1, 7):
-            off = (h * k // 6) & ~1
-            frame = np.concatenate([old[off:], new[:off]])
-            _out(render(frame, top, left))
-            time.sleep(1 / 60)
+        for k in range(1, 9):
+            off = int(h * (1 - (1 - k / 8) ** 2)) & ~1    # ease-out
+            _out(SYNC_ON + render(np.concatenate([old[off:], new[:off]]), top, left, self.mode) + SYNC_OFF)
+            time.sleep(1 / 90)
 
     def play_one(self, clip):
         path, title, channel = clip
-        cols, rows, w, h, left = self.geometry()
+        cols, rows, vc, vr, left, top = self.geometry()
+        pw, ph = self.pixels(vc, vr)
         self.count += 1
-        _out("\x1b[2J")
-        self.header(cols, title, channel)
         watch = random.uniform(self.min_watch, self.max_watch)
         likes = random.randint(800, 4_000_000)
         liked = False
         like_at = random.uniform(1.0, watch) if random.random() < 0.3 else None
         quip = random.choice(QUIPS)
-        self.footer(cols, rows, liked, likes, quip)
+        _out(SYNC_ON)
+        self.draw_frame(cols, vc, vr, left, top)
+        self.caption(cols, rows, title, channel, liked, likes, quip)
+        _out(SYNC_OFF)
         t0 = time.monotonic()
-        first = True
         frame = None
-        for i, frame in enumerate(self.frames(path, w, h)):
-            if first and self.last is not None and self.last.shape == frame.shape:
-                self.swipe(self.last, frame, HEADER + 1, left)
-            first = False
-            _out(render(frame, HEADER + 1, left))
+        for i, frame in enumerate(self.frames(path, pw, ph)):
+            if i == 0 and self.last is not None and self.last.shape == frame.shape:
+                self.swipe(self.last, frame, top, left)
+                t0 = time.monotonic()
             el = time.monotonic() - t0
+            _out(SYNC_ON + render(frame, top, left, self.mode))
+            self.progress(el / watch, vc, vr, left, top)
             if like_at is not None and not liked and el >= like_at:
                 liked, likes = True, likes + 1
-                self.footer(cols, rows, liked, likes, quip)
+                self.caption(cols, rows, title, channel, liked, likes, quip)
+            _out(SYNC_OFF)
             if el >= watch or os.get_terminal_size() != (cols, rows):
                 break
             time.sleep(max(0.0, t0 + (i + 1) / FPS - time.monotonic()))

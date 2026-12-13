@@ -29,7 +29,7 @@ def download(vid):
     """Returns (path, title, channel) or None."""
     out = CLIPS / f"{vid}.mp4"
     out.parent.mkdir(parents=True, exist_ok=True)
-    r = _run(["-S", "+res,+size", "-f", "bv*[ext=mp4]/b[ext=mp4]/bv*/b", "--max-filesize", "15M",
+    r = _run(["-S", "res:480,vcodec:h264", "-f", "bv*[ext=mp4]/b[ext=mp4]/bv*/b", "--max-filesize", "15M",
               "--match-filter", "duration<=90", "-o", str(out), "--force-overwrites",
               "--print", "%(title)s\t%(channel)s", "--no-simulate",
               f"https://www.youtube.com/shorts/{vid}"], timeout=90)

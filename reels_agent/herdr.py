@@ -39,7 +39,7 @@ def start():
         pane = sf.read_text().strip()
         if pane and _herdr("pane", "get", pane):
             return  # already scrolling
-    res = _herdr("pane", "split", "--current", "--direction", "right", "--ratio", "0.7", "--no-focus")
+    res = _herdr("pane", "split", "--current", "--direction", "right", "--ratio", "0.6", "--no-focus")
     try:
         pane = res["result"]["pane"]["pane_id"]
     except (TypeError, KeyError):

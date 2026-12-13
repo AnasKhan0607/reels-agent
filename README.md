@@ -1,43 +1,46 @@
 # reels-agent
 
-You press Enter. Claude starts working. A side agent opens a pane next to it in [herdr](https://herdr.dev) and starts doomscrolling short-form videos, rendered as truecolor pixel art right in the terminal. When Claude finishes, the pane closes and you're back to "work".
+**Productivity: outsourced.** A Claude Code plugin. You press Enter, Claude starts working, and a side agent opens a pane next to it and starts doomscrolling short-form videos, rendered as truecolor pixel art right in your terminal. When Claude finishes, the pane closes and you're back to "work".
 
 ```
-┌──────────────────────────────┬────────────────┐
-│ claude                       │ 🤖 side-agent  │
-│ ✻ Refactoring auth module…   │ @someone · lol │
-│                              │ ▀▀▀▀▀▀▀▀▀▀▀▀▀▀ │
-│                              │ ▀▀ (a reel) ▀▀ │
-│                              │ ▀▀▀▀▀▀▀▀▀▀▀▀▀▀ │
-│                              │ ♥ 1.2M 💬 33K  │
-└──────────────────────────────┴────────────────┘
+┌───────────────────────────────┬─────────────────────┐
+│ claude                        │ 🤖 side-agent · 12  │
+│ ✻ Refactoring auth module…    │ ╭──────━━━━──────╮  │
+│                               │ │▛▀▜▄▟ a reel ▙▄▟│  │
+│                               │ │▄▟▙▀▜▛▀▜▄▟▙▀▜▛▀▜│  │
+│                               │ ╰━━━━━━━━━───────╯  │
+│                               │ @someone            │
+│                               │ ♥ 1.2M  💬 33K  ↗   │
+│                               │ claude is working.  │
+│                               │ you are not.        │
+└───────────────────────────────┴─────────────────────┘
 ```
 
-Videos are YouTube Shorts (480p) from random hashtags, muted, each watched for 3–11 s before auto-swiping (with a 30% chance of a like). They play inside a phone frame with a reel progress bar and a Reels-style caption.
+## Install
 
-Each character cell draws a 2×2 block of pixels using Unicode quadrant characters, with sharpened scaling and synchronized output, so frames don't tear. Use `--mode half` for smoother colour with softer edges.
+In Claude Code:
 
-## Setup
-
-Requires herdr, ffmpeg and node (yt-dlp uses node to talk to YouTube).
-
-```bash
-python3 -m venv .venv
-.venv/bin/pip install -r requirements.txt
+```
+/plugin install reels-agent --marketplace AnasKhan0607/reels-agent
 ```
 
-Hooks in `~/.claude/settings.json`:
+On older Claude Code versions, add the marketplace first:
 
-```json
-"UserPromptSubmit": [{ "hooks": [{ "type": "command", "timeout": 10,
-  "command": "cd ~/Desktop/reels-agent && .venv/bin/python -m reels_agent hook-start" }] }],
-"Stop":       [{ "hooks": [{ "type": "command", "timeout": 10,
-  "command": "cd ~/Desktop/reels-agent && .venv/bin/python -m reels_agent hook-stop" }] }],
-"SessionEnd": [{ "hooks": [{ "type": "command", "timeout": 10,
-  "command": "cd ~/Desktop/reels-agent && .venv/bin/python -m reels_agent hook-stop" }] }]
+```
+/plugin marketplace add AnasKhan0607/reels-agent
+/plugin install reels-agent@reels-agent
 ```
 
-The hooks do nothing outside herdr.
+Then run Claude inside **tmux** or **[herdr](https://herdr.dev)** and send any prompt.
+
+### Requirements
+
+- macOS or Linux, running Claude inside tmux or herdr. Outside them the plugin does nothing.
+- `python3`, `ffmpeg`, and `node` (or `deno`/`bun`, used by yt-dlp to talk to YouTube).
+  - macOS: `brew install ffmpeg node`
+  - Debian/Ubuntu: `sudo apt install ffmpeg nodejs python3-venv`
+
+On first run, the player installs its Python dependencies (yt-dlp, numpy) into `~/.local/share/reels-agent/venv`. This takes a few seconds, once.
 
 ## Turning it on and off
 
@@ -50,24 +53,42 @@ Type into the Claude prompt:
 | `/reels on` | turn back on, reels open on your next prompt |
 | `/reels status` | show whether it's on |
 
-The `UserPromptSubmit` hook catches these, applies them instantly and doesn't send them to Claude. A `/reels` command file in `~/.claude/commands/reels.md` registers the name and works as a fallback:
+These are handled instantly by the plugin's hook and never sent to Claude.
 
-```markdown
----
-description: Turn the reels side agent on or off
-argument-hint: "[on|off|status]"
-allowed-tools: Bash(cd ~/Desktop/reels-agent && .venv/bin/python -m reels_agent toggle:*)
----
-!`cd ~/Desktop/reels-agent && .venv/bin/python -m reels_agent toggle $ARGUMENTS`
+## How it works
 
-Reply with only the status line above, nothing else.
-```
+The plugin is three Claude Code hooks and one slash command:
 
-## Commands
+| hook | runs |
+|---|---|
+| `UserPromptSubmit` | opens the side pane (`tmux split-window` / `herdr pane split`), or handles `/reels …` |
+| `Stop` | closes the pane when Claude finishes |
+| `SessionEnd` | closes the pane when you quit |
+
+The pane runs a small player:
+
+- **Videos:** YouTube Shorts (480p) from random hashtags, fetched with yt-dlp. A few are pre-downloaded in the background so swipes don't stall, and each clip is deleted after it plays. Playback is muted.
+- **Viewing:** each reel is watched for 3–11 s, then auto-swiped with an ease-out slide. There's a 30% chance of a "like".
+- **Rendering:** each terminal cell draws a 2×2 block of pixels using Unicode quadrant characters, in 24-bit color, with synchronized output so frames don't tear. Run with `--mode half` for smoother color with softer edges.
+
+Hooks only use the Python standard library, so they never slow down your prompt.
+
+## Run it by hand
 
 ```bash
-.venv/bin/python -m reels_agent play           # doomscroll in the current terminal (--mode quad|half)
-.venv/bin/python -m reels_agent off            # stop opening the pane, close open ones
-.venv/bin/python -m reels_agent on             # resume brainrot
-.venv/bin/python -m reels_agent toggle         # flip it
+bin/reels-agent play              # doomscroll in the current terminal
+bin/reels-agent play --mode half  # smoother colour, softer edges
+bin/reels-agent toggle off        # same as /reels off
 ```
+
+## Uninstall
+
+```
+/plugin uninstall reels-agent
+```
+
+Then optionally `rm -rf ~/.local/share/reels-agent ~/.cache/reels-agent`.
+
+## License
+
+MIT

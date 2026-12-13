@@ -11,7 +11,7 @@ def main():
     pl.add_argument("--max", type=float, default=11.0, help="max seconds per reel")
     pl.add_argument("--mode", choices=["quad", "half"], default="quad",
                     help="quad = sharper (2x2 px per cell), half = smoother colour (1x2 px per cell)")
-    sub.add_parser("hook-start", help="(hook) open the side pane in herdr")
+    sub.add_parser("hook-start", help="(hook) open the side pane (herdr or tmux)")
     sub.add_parser("hook-stop", help="(hook) close the side pane")
     sub.add_parser("on", help="enable auto-open while Claude works")
     sub.add_parser("off", help="disable auto-open and close open panes (touch grass mode)")
@@ -26,29 +26,29 @@ def main():
     elif a.cmd in ("hook-start", "hook-stop"):
         raw = sys.stdin.read() if not sys.stdin.isatty() else ""
         try:
-            from . import herdr
+            from . import panes
             if a.cmd == "hook-start":
                 try:
                     prompt = json.loads(raw).get("prompt", "") if raw.strip() else ""
                 except (json.JSONDecodeError, AttributeError):
                     prompt = ""
-                msg = herdr.handle_toggle(prompt)
+                msg = panes.handle_toggle(prompt)
                 if msg:  # a "/reels ..." prompt: apply it and don't send it to Claude
                     print(json.dumps({"decision": "block", "reason": msg}))
                     return
-                herdr.start()
+                panes.start()
             else:
-                herdr.stop()
+                panes.stop()
         except Exception as e:  # hooks must never break Claude
             print(f"reels-agent: {e}", file=sys.stderr)
     elif a.cmd in ("on", "off", "toggle", "status"):
-        from . import herdr
+        from . import panes
         want = a.state if a.cmd == "toggle" else a.cmd
         if want == "toggle":
-            herdr.set_enabled(not herdr.is_enabled())
+            panes.set_enabled(not panes.is_enabled())
         elif want != "status":
-            herdr.set_enabled(want == "on")
-        print(herdr.status())
+            panes.set_enabled(want == "on")
+        print(panes.status())
 
 
 if __name__ == "__main__":

@@ -8,14 +8,18 @@ import sys
 import threading
 from pathlib import Path
 
-CACHE = Path.home() / ".cache" / "reels-agent"
+from .panes import CACHE
 CLIPS = CACHE / "clips" / str(os.getpid())  # per player, so parallel panes don't clash
 YTDLP = str(Path(sys.executable).with_name("yt-dlp"))
 TAGS = ["funny", "memes", "satisfying", "cats", "dogs", "fyp", "viral", "comedy", "skit", "fails", "asmr", "cooking"]
 
 
+JS = next((j for j in ("node", "deno", "bun") if shutil.which(j)), None)
+
+
 def _run(args, timeout):
-    return subprocess.run([YTDLP, "-q", "--no-warnings", "--js-runtimes", "node", *args],
+    js = ["--js-runtimes", JS] if JS else []
+    return subprocess.run([YTDLP, "-q", "--no-warnings", *js, *args],
                           capture_output=True, text=True, timeout=timeout)
 
 

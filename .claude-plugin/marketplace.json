@@ -1,0 +1,15 @@
+{
+  "$schema": "https://anthropic.com/claude-code/marketplace.schema.json",
+  "name": "reels-agent",
+  "description": "Productivity: outsourced.",
+  "owner": { "name": "Anas Khan", "url": "https://github.com/AnasKhan0607" },
+  "plugins": [
+    {
+      "name": "reels-agent",
+      "description": "A side agent that doomscrolls short-form videos in a pane next to Claude while it works.",
+      "source": "./",
+      "category": "fun",
+      "homepage": "https://github.com/AnasKhan0607/reels-agent"
+    }
+  ]
+}

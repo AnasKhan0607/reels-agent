@@ -1,0 +1,17 @@
+{
+  "description": "Open a reels pane when you send a prompt, close it when Claude stops. /reels toggles it.",
+  "hooks": {
+    "UserPromptSubmit": [
+      { "hooks": [ { "type": "command", "timeout": 10,
+        "command": "bash \"${CLAUDE_PLUGIN_ROOT}/bin/reels-agent\" hook-start" } ] }
+    ],
+    "Stop": [
+      { "hooks": [ { "type": "command", "timeout": 10,
+        "command": "bash \"${CLAUDE_PLUGIN_ROOT}/bin/reels-agent\" hook-stop" } ] }
+    ],
+    "SessionEnd": [
+      { "hooks": [ { "type": "command", "timeout": 10,
+        "command": "bash \"${CLAUDE_PLUGIN_ROOT}/bin/reels-agent\" hook-stop" } ] }
+    ]
+  }
+}

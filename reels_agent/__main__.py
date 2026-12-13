@@ -1,4 +1,5 @@
 import argparse
+import json
 import sys
 
 
@@ -13,28 +14,41 @@ def main():
     sub.add_parser("hook-start", help="(hook) open the side pane in herdr")
     sub.add_parser("hook-stop", help="(hook) close the side pane")
     sub.add_parser("on", help="enable auto-open while Claude works")
-    sub.add_parser("off", help="disable auto-open (touch grass mode)")
+    sub.add_parser("off", help="disable auto-open and close open panes (touch grass mode)")
+    t = sub.add_parser("toggle", help="flip on/off, or set it: toggle on|off|status")
+    t.add_argument("state", nargs="?", default="toggle", choices=["on", "off", "toggle", "status"])
+    sub.add_parser("status", help="show whether it's on")
     a = p.parse_args()
 
     if a.cmd == "play":
         from .player import main as play
         play(min_watch=a.min, max_watch=a.max, mode=a.mode)
     elif a.cmd in ("hook-start", "hook-stop"):
-        sys.stdin.read() if not sys.stdin.isatty() else None
+        raw = sys.stdin.read() if not sys.stdin.isatty() else ""
         try:
             from . import herdr
-            herdr.start() if a.cmd == "hook-start" else herdr.stop()
+            if a.cmd == "hook-start":
+                try:
+                    prompt = json.loads(raw).get("prompt", "") if raw.strip() else ""
+                except (json.JSONDecodeError, AttributeError):
+                    prompt = ""
+                msg = herdr.handle_toggle(prompt)
+                if msg:  # a "/reels ..." prompt: apply it and don't send it to Claude
+                    print(json.dumps({"decision": "block", "reason": msg}))
+                    return
+                herdr.start()
+            else:
+                herdr.stop()
         except Exception as e:  # hooks must never break Claude
             print(f"reels-agent: {e}", file=sys.stderr)
-    elif a.cmd in ("on", "off"):
-        from .herdr import DISABLED
-        DISABLED.parent.mkdir(parents=True, exist_ok=True)
-        if a.cmd == "off":
-            DISABLED.touch()
-            print("side agent disabled. go touch grass.")
-        else:
-            DISABLED.unlink(missing_ok=True)
-            print("side agent enabled. brainrot resumes on your next prompt.")
+    elif a.cmd in ("on", "off", "toggle", "status"):
+        from . import herdr
+        want = a.state if a.cmd == "toggle" else a.cmd
+        if want == "toggle":
+            herdr.set_enabled(not herdr.is_enabled())
+        elif want != "status":
+            herdr.set_enabled(want == "on")
+        print(herdr.status())
 
 
 if __name__ == "__main__":

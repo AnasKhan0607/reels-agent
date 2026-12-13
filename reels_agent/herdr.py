@@ -61,3 +61,43 @@ def stop():
     sf.unlink(missing_ok=True)
     if pane:
         _herdr("pane", "close", pane)
+
+
+def is_enabled():
+    return not DISABLED.exists()
+
+
+def set_enabled(on):
+    """Turn the side agent on/off. Turning it off also closes any open side panes."""
+    DISABLED.parent.mkdir(parents=True, exist_ok=True)
+    if on:
+        DISABLED.unlink(missing_ok=True)
+        return
+    DISABLED.touch()
+    for sf in STATE.glob("*") if STATE.exists() else []:
+        pane = sf.read_text().strip()
+        sf.unlink(missing_ok=True)
+        if pane:
+            _herdr("pane", "close", pane)
+
+
+TOGGLE = re.compile(r"^\s*/?reels(?:[\s-]+(on|off|toggle|status))?\s*$", re.I)
+
+
+def handle_toggle(prompt):
+    """If the prompt is a toggle command, apply it and return a status message, else None."""
+    m = TOGGLE.match(prompt or "")
+    if not m:
+        return None
+    action = (m.group(1) or "toggle").lower()
+    if action == "toggle":
+        set_enabled(not is_enabled())
+    elif action in ("on", "off"):
+        set_enabled(action == "on")
+    return status()
+
+
+def status():
+    return ("🤖 side agent ON: reels open while Claude works" if is_enabled()
+            else "🌱 side agent OFF: touch grass mode")
+

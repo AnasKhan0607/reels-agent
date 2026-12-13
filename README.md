@@ -39,10 +39,35 @@ Hooks in `~/.claude/settings.json`:
 
 The hooks do nothing outside herdr.
 
+## Turning it on and off
+
+Type into the Claude prompt:
+
+| prompt | does |
+|---|---|
+| `/reels` | flip on/off |
+| `/reels off` | turn off and close any open reels pane (touch grass mode) |
+| `/reels on` | turn back on, reels open on your next prompt |
+| `/reels status` | show whether it's on |
+
+The `UserPromptSubmit` hook catches these, applies them instantly and doesn't send them to Claude. A `/reels` command file in `~/.claude/commands/reels.md` registers the name and works as a fallback:
+
+```markdown
+---
+description: Turn the reels side agent on or off
+argument-hint: "[on|off|status]"
+allowed-tools: Bash(cd ~/Desktop/reels-agent && .venv/bin/python -m reels_agent toggle:*)
+---
+!`cd ~/Desktop/reels-agent && .venv/bin/python -m reels_agent toggle $ARGUMENTS`
+
+Reply with only the status line above, nothing else.
+```
+
 ## Commands
 
 ```bash
 .venv/bin/python -m reels_agent play           # doomscroll in the current terminal (--mode quad|half)
-.venv/bin/python -m reels_agent off            # stop opening the pane (touch grass mode)
+.venv/bin/python -m reels_agent off            # stop opening the pane, close open ones
 .venv/bin/python -m reels_agent on             # resume brainrot
+.venv/bin/python -m reels_agent toggle         # flip it
 ```

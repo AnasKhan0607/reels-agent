@@ -2,19 +2,9 @@
 
 **Productivity: outsourced.** A Claude Code plugin. You press Enter, Claude starts working, and a side agent opens a pane next to it and starts doomscrolling short-form videos, rendered as truecolor pixel art right in your terminal. When Claude finishes, the pane closes and you're back to "work".
 
-```
-┌───────────────────────────────┬─────────────────────┐
-│ claude                        │ 🤖 side-agent · 12  │
-│ ✻ Refactoring auth module…    │ ╭──────━━━━──────╮  │
-│                               │ │▛▀▜▄▟ a reel ▙▄▟│  │
-│                               │ │▄▟▙▀▜▛▀▜▄▟▙▀▜▛▀▜│  │
-│                               │ ╰━━━━━━━━━───────╯  │
-│                               │ @someone            │
-│                               │ ♥ 1.2M  💬 33K  ↗   │
-│                               │ claude is working.  │
-│                               │ you are not.        │
-└───────────────────────────────┴─────────────────────┘
-```
+![reels-agent demo: Claude reviews code on the left while the side agent doomscrolls reels on the right, then the pane closes when Claude is done](https://raw.githubusercontent.com/AnasKhan0607/reels-agent/assets/demo.gif)
+
+<sub>Real recording: Claude Code inside tmux, sped up 1.4×.</sub>
 
 ## Install
 

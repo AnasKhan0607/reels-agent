@@ -72,6 +72,23 @@ def _fit(s, n):
     return out + "…"
 
 
+def _wrap(s, n, max_lines):
+    """Word-wrap to n display columns, at most max_lines (the last one gets an ellipsis if cut)."""
+    lines, cur = [], ""
+    for word in s.split():
+        cand = f"{cur} {word}" if cur else word
+        if _width(cand) <= n:
+            cur = cand
+            continue
+        lines.append(cur)
+        cur = word
+    lines.append(cur)
+    if len(lines) > max_lines:
+        lines = lines[:max_lines]
+        lines[-1] = _fit(lines[-1] + " …", n)
+    return [_fit(ln, n) for ln in lines]
+
+
 def _digits(buf, pos, v):
     buf[..., pos] = 48 + v // 100
     buf[..., pos + 1] = 48 + (v // 10) % 10
@@ -150,11 +167,19 @@ class Player:
         return (vc * 2, vr * 2) if self.mode == "quad" else (vc, vr * 2)
 
     # chrome ---------------------------------------------------------------
-    def draw_frame(self, cols, vc, vr, left, top):
+    def header(self, cols, shared=False):
         mins = int((time.time() - self.started) // 60)
-        head = f"🤖 side-agent  ·  reel {self.count}  ·  {mins}m"
+        note = self.feed.note
+        head = note or (f"📲 from your phone  ·  {mins}m" if shared else f"🤖 side-agent  ·  reel {self.count}  ·  {mins}m")
+        if head == getattr(self, "_head", None):
+            return ""
+        self._head = head
         hx = max((cols - _width(head)) // 2 + 1, 1)
-        s = [f"\x1b[2J\x1b[{self.head_row};{hx}H{PINK}{BOLD}{_fit(head, cols)}{RESET}"]
+        return f"\x1b[{self.head_row};1H\x1b[2K\x1b[{hx}G{PINK}{BOLD}{_fit(head, cols)}{RESET}"
+
+    def draw_frame(self, cols, vc, vr, left, top, shared=False):
+        self._head = None
+        s = ["\x1b[2J", self.header(cols, shared)]
         notch = "━━━━"
         side = (vc - len(notch)) // 2
         s.append(f"\x1b[{top-1};{left-1}H{BEZEL}╭{'─' * side}{notch}{'─' * (vc - side - len(notch))}╮")
@@ -171,9 +196,22 @@ class Player:
         self._filled = filled
         _out(f"\x1b[{top + vr};{left-1}H{BEZEL}╰{PINK}{'━' * filled}{TRACK}{'━' * (vc - filled)}{BEZEL}╯{RESET}")
 
-    def caption(self, cols, rows, title, channel, liked, likes, quip):
+    def caption(self, cols, rows, title, channel, liked, likes, quip, reaction=None):
         w = cols - 2
         heart = f"{PINK}♥{RESET}{WHITE}" if liked else "♡"
+        if reaction is not None:   # a reel you shared: the agent's reaction replaces the stats
+            said = _wrap(reaction, w - 3, 3) if reaction else [""]
+            said += [""] * (3 - len(said))
+            footer = f"   {DIM}{PINK}♥{RESET}{DIM} liked · sent to the group chat{RESET}"
+            lines = [
+                f"{WHITE}{BOLD}@{_fit(channel or 'unknown', w - 1)}{RESET} {DIM}{_fit(title or '', max(w - _width(channel or 'unknown') - 3, 0))}{RESET}",
+                f"{PINK}🤖{RESET} {WHITE}{said[0]}{RESET}",
+                f"   {WHITE}{said[1]}{RESET}",
+                f"   {WHITE}{said[2]}{RESET}" if said[2] or len(_wrap(reaction, w - 3, 9)) > 2 else footer,
+            ]
+            first = self.cap_row
+            _out("".join(f"\x1b[{first + i};1H\x1b[2K {ln}" for i, ln in enumerate(lines)))
+            return
         lines = [
             f"{WHITE}{BOLD}@{_fit(channel or 'unknown', w - 1)}{RESET}",
             f"{WHITE}{_fit(title or '', w)}{RESET}",
@@ -186,7 +224,7 @@ class Player:
     def waiting(self):
         cols, rows, *_ = self.geometry()
         dots = "." * (int(time.time() * 3) % 4)
-        msg = f"{self.feed.status.rstrip('…')}{dots}"
+        msg = f"{(self.feed.note or self.feed.status).rstrip('…')}{dots}"
         _out(f"\x1b[{rows // 2};1H\x1b[2K\x1b[{max((cols - len(msg)) // 2, 1)}G{DIM}{msg}{RESET}")
 
     # playback -------------------------------------------------------------
@@ -218,18 +256,23 @@ class Player:
             time.sleep(1 / 90)
 
     def play_one(self, clip):
-        path, title, channel = clip
+        path, title, channel = clip["path"], clip["title"], clip["channel"]
+        shared = clip.get("shared", False)
+        reaction = clip.get("reaction") or ""
         cols, rows, vc, vr, left, top = self.geometry()
         pw, ph = self.pixels(vc, vr)
         self.count += 1
-        watch = random.uniform(self.min_watch, self.max_watch)
+        # your shares play in full (up to a minute, at least twice through if short); the feed gets swiped
+        watch = (min(max((clip.get("duration") or 10) * (2 if (clip.get("duration") or 10) < 12 else 1), 8), 60)
+                 if shared else random.uniform(self.min_watch, self.max_watch))
         likes = random.randint(800, 4_000_000)
         liked = False
         like_at = random.uniform(1.0, watch) if random.random() < 0.3 else None
         quip = random.choice(QUIPS)
+        typed = -1
         _out(SYNC_ON)
-        self.draw_frame(cols, vc, vr, left, top)
-        self.caption(cols, rows, title, channel, liked, likes, quip)
+        self.draw_frame(cols, vc, vr, left, top, shared)
+        self.caption(cols, rows, title, channel, liked, likes, quip, "" if shared else None)
         _out(SYNC_OFF)
         t0 = time.monotonic()
         frame = None
@@ -240,12 +283,20 @@ class Player:
             el = time.monotonic() - t0
             _out(SYNC_ON + render(frame, top, left, self.mode))
             self.progress(el / watch, vc, vr, left, top)
-            if like_at is not None and not liked and el >= like_at:
+            _out(self.header(cols, shared))
+            if shared:   # "watch" for 1.5 s, then type the reaction out
+                n = max(0, min(len(reaction), int((el - 1.5) * 40)))
+                if n != typed:
+                    typed = n
+                    self.caption(cols, rows, title, channel, liked, likes, quip, reaction[:n])
+            elif like_at is not None and not liked and el >= like_at:
                 liked, likes = True, likes + 1
                 self.caption(cols, rows, title, channel, liked, likes, quip)
             _out(SYNC_OFF)
             if el >= watch or os.get_terminal_size() != (cols, rows):
                 break
+            if not shared and el > 0.8 and self.feed.has_shared():
+                break   # swipe straight to what you sent
             time.sleep(max(0.0, t0 + (i + 1) / FPS - time.monotonic()))
         self.last = frame
         try:

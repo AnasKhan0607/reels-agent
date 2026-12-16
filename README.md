@@ -67,8 +67,29 @@ Type into the Claude prompt:
 | `/reels off` | turn off and close any open reels pane (touch grass mode) |
 | `/reels on` | turn back on, reels open on your next prompt |
 | `/reels status` | show whether it's on |
+| `/reels pair` | set up sending reels from your phone (see below) |
 
 These are handled instantly by the plugin's hook and never sent to Claude.
+
+## Send it reels from your phone
+
+Found something good on Instagram, YouTube or TikTok? Share it to the side agent. It swipes straight to your reel, watches it, and texts back a reaction (Claude Haiku looks at a few frames plus the caption):
+
+```
+ @Coco Cat My cats are very vindictive! 😼 #catsofyou…
+ 🤖 The grey cat in the orange sweater is judging
+    everyone, and the white one is living its best life 😭
+```
+
+Run `/reels pair` once. It gives you a private inbox link and phone setup steps:
+
+- **iPhone:** a one-action Shortcut (Get Contents of URL), so the share sheet shows "Send to side agent".
+- **Android:** the [ntfy](https://ntfy.sh) app's share target.
+- **Any phone:** open the inbox link in a browser, paste and send.
+
+Shared reels play the next time Claude is working, or right away if the pane is open. You can also send one from your computer with `scripts/reels-agent share <url>`.
+
+**Privacy:** links go through a random, unguessable topic on the public ntfy.sh server, where ntfy keeps them for about 12 hours. For full privacy, self-host ntfy and pair with `scripts/reels-agent pair --server https://your-ntfy`. `/reels pair new` replaces your link. Instagram links that need a login might not open.
 
 ## How it works
 
@@ -94,6 +115,8 @@ Hooks only use the Python standard library, so they never slow down your prompt.
 scripts/reels-agent play              # doomscroll in the current terminal
 scripts/reels-agent play --mode half  # smoother colour, softer edges
 scripts/reels-agent toggle off        # same as /reels off
+scripts/reels-agent pair              # phone setup (same as /reels pair)
+scripts/reels-agent share <url>       # send a reel from this machine
 ```
 
 ## Uninstall

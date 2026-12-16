@@ -208,7 +208,7 @@ def set_enabled(on):
             BACKENDS[kind]().close(pane)
 
 
-TOGGLE = re.compile(r"^\s*/?reels(?:-agent:reels)?(?:[\s-]+(on|off|toggle|status))?\s*$", re.I)
+TOGGLE = re.compile(r"^\s*/?reels(?:-agent:reels)?(?:[\s-]+(on|off|toggle|status|pair(?:\s+new)?))?\s*$", re.I)
 
 
 def handle_toggle(prompt):
@@ -216,7 +216,10 @@ def handle_toggle(prompt):
     m = TOGGLE.match(prompt or "")
     if not m:
         return None
-    action = (m.group(1) or "toggle").lower()
+    action = " ".join((m.group(1) or "toggle").lower().split())
+    if action.startswith("pair"):
+        from . import inbox
+        return inbox.instructions(inbox.pair(new=action == "pair new"))
     if action == "toggle":
         set_enabled(not is_enabled())
     elif action in ("on", "off"):

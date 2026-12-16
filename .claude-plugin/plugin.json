@@ -1,6 +1,6 @@
 {
   "name": "reels-agent",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "A side agent that doomscrolls short-form videos in a pane next to Claude while it works. Opens when you send a prompt, closes when Claude is done. Uses a tmux/herdr pane, or a small Terminal window on macOS.",
   "author": { "name": "Anas Khan", "url": "https://github.com/AnasKhan0607" },
   "homepage": "https://github.com/AnasKhan0607/reels-agent",
